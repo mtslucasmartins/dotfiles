@@ -156,9 +156,12 @@ function verify {
 	fi
 }
 
-# Every `alias name=...` in the personal aliases file must exist in a real zsh.
+# Every `alias name=...` in the personal aliases files (shared, plus this OS's
+# overlay) must exist in a real zsh.
 function verify_personal {
-	local file="$DEST/personal/config/.config/personal/aliases"
+	local dir="$DEST/personal/config/.config/personal"
+	local file="$dir/aliases" os=linux
+	[[ $(uname -s) == Darwin ]] && os=macos
 	check "~/.config/personal is linked." test -L "$HOME/.config/personal"
 
 	if [[ ! -f $file ]]; then
@@ -166,10 +169,11 @@ function verify_personal {
 		return
 	fi
 
-	local -a names=() missing=()
+	local -a files=("$file") names=() missing=()
+	[[ -f $dir/$os/aliases ]] && files+=("$dir/$os/aliases")
 	local name
 	while IFS= read -r name; do names+=("$name"); done \
-		< <(sed -nE 's/^[[:space:]]*alias[[:space:]]+([^=[:space:]]+)=.*/\1/p' "$file")
+		< <(sed -nE 's/^[[:space:]]*alias[[:space:]]+([^=[:space:]]+)=.*/\1/p' "${files[@]}")
 
 	for name in "${names[@]}"; do
 		in_zsh "alias -- '$name'" || missing+=("$name")
