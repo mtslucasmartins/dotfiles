@@ -10,33 +10,40 @@ git clone https://github.com/mtslucasmartins/dotfiles.git ~/dotfiles
 cd ~/dotfiles
 make install             # or ./install: interactive
 make install-all         # or ./install --all: everything, no questions
-./install work           # also offer the PicPay work layer
-./install --public-only  # leave out the private layers
+./install --public-only  # leave out the private personal layer
 ./install --dry-run      # answer the questions, see the plan, install nothing
 ```
 
 Not run from a terminal (CI, a pipe), it installs everything without asking.
-Needs only `git` and `python3`, which a fresh Ubuntu already has (on macOS, the
-Xcode Command Line Tools provide both). Re-running is safe: every step skips
+Needs only `bash` and `git` (on macOS, `git` comes with the Xcode Command Line
+Tools). Re-running is safe: every step skips
 what's already done.
 
 A failed step doesn't stop the run. Every selected step is tried, and at the
 end a summary lists what changed (**success**), what was already there
 (**unchanged**) and what **failed**, with the reason. Fix it and re-run;
 finished steps skip. An existing real file where a link goes (say a default
-`~/.zshrc`) is moved to `~/.zshrc.dotbot-backup.<time>` instead of failing.
+`~/.zshrc`) is moved to `~/.zshrc.backup.<time>` instead of failing.
 
 ## Config layers
 
-The "Configuration links" category links each layer's configs with Dotbot:
+The "Configuration links" category links each layer's configs from its `links`
+file, one `target source` pair per line (source relative to the layer):
 
-| Step | Config | Offered |
+```
+~/.zshrc          zsh/.zshrc
+~/.vimrc          vim/.vimrc
+```
+
+| Step | Links file | Offered |
 |---|---|---|
-| dotfiles | `install.conf.yaml` | always |
-| personal | `personal/install.conf.yaml` (private submodule) | unless `--public-only` |
-| work | `picpay/install.conf.yaml` (private submodule) | with `./install work` |
+| dotfiles | `links` | always |
+| personal | `personal/links` (private submodule) | unless `--public-only` |
 
-Later layers win where paths overlap. The private submodules use SSH: on a new
+A correct link is left alone, a wrong one is replaced, and a real file or
+folder is moved aside first. Broken links into the layer, next to its targets,
+are removed, so deleting a line cleans up its link. Later layers win where
+paths overlap. The personal submodule uses SSH: on a new
 machine without a key on GitHub that step fails with instructions to add one,
 the rest still installs, and you re-run afterwards.
 

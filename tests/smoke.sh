@@ -17,6 +17,7 @@ readonly ENTRY="${ENTRY:-./install}"
 readonly GREEN=$'\033[32m' RED=$'\033[31m' BOLD=$'\033[1m' RESET=$'\033[0m'
 passed=0
 failed=0
+had_real_vimrc=0
 
 function step { printf '\n%s==> %s%s\n' "$BOLD" "$1" "$RESET"; }
 function ok   { printf '%sPASS%s %s\n' "$GREEN" "$RESET" "$1"; passed=$((passed + 1)); }
@@ -123,10 +124,12 @@ function verify {
 	tool zed        'command -v zed'
 	echo
 
-	check "~/.zshrc is linked."        test -L "$HOME/.zshrc"
-	check "~/.vimrc is linked."        test -L "$HOME/.vimrc"
-	check "~/.tmux.conf is linked."    test -L "$HOME/.tmux.conf"
-	check "~/.tool-versions is linked." test -L "$HOME/.tool-versions"
+	verify_links "$DEST"
+	if ((had_real_vimrc)); then
+		check "the real ~/.vimrc was backed up." \
+			bash -c 'ls "$HOME"/.vimrc.backup.* >/dev/null 2>&1'
+	fi
+	check "a stale link into the repo was removed." test ! -L "$HOME/.dotfiles-stale-link"
 	if [[ $(uname -s) == Darwin ]]; then
 		check "A Nerd Font is installed." bash -c 'ls ~/Library/Fonts/*/*NerdFont* >/dev/null 2>&1'
 		check "zsh is the login shell."   bash -c 'dscl . -read "/Users/$(id -un)" UserShell | grep -q zsh'
@@ -156,13 +159,35 @@ function verify {
 	fi
 }
 
+# Every line of a layer's `links` file is a link to that layer's file.
+function verify_links {
+	local dir="$1" target src
+	while read -r target src; do
+		case "$target" in ''|'#'*) continue ;; esac
+		target="${target/#\~/$HOME}"
+		check "${target/#$HOME/~} links to ${src}." \
+			test "$(readlink "$target" 2>/dev/null)" = "$dir/$src"
+	done < "$dir/links"
+}
+
+# Before the first install: a real file where a link goes (must be backed
+# up), and a broken link into the repo (must be removed).
+function prepare_home {
+	had_real_vimrc=0
+	if [[ ! -L $HOME/.vimrc ]]; then
+		[[ -e $HOME/.vimrc ]] || echo '" a pre-existing vimrc' > "$HOME/.vimrc"
+		had_real_vimrc=1
+	fi
+	ln -sfn "$DEST/no-such-file" "$HOME/.dotfiles-stale-link"
+}
+
 # Every `alias name=...` in the personal aliases files (shared, plus this OS's
 # overlay) must exist in a real zsh.
 function verify_personal {
 	local dir="$DEST/personal/config/.config/personal"
 	local file="$dir/aliases" os=linux
 	[[ $(uname -s) == Darwin ]] && os=macos
-	check "~/.config/personal is linked." test -L "$HOME/.config/personal"
+	verify_links "$DEST/personal"
 
 	if [[ ! -f $file ]]; then
 		ko "personal aliases are loaded. (personal layer missing: $file)"
@@ -199,6 +224,7 @@ function main {
 		exit 1
 	fi
 
+	prepare_home
 	run_install "First install"
 	run_install "Second install (idempotency)"
 	verify

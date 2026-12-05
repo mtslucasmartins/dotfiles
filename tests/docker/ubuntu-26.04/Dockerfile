@@ -1,10 +1,10 @@
 # Approximates a fresh Ubuntu 26.04 desktop: only what a new install already ships
-# (sudo, git, python3, certs). Everything else must come from the dotfiles.
+# (sudo, git, certs). Everything else must come from the dotfiles.
 FROM ubuntu:26.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends sudo git python3 ca-certificates \
+	&& apt-get install -y --no-install-recommends sudo git ca-certificates \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ubuntu \
 	&& chmod 0440 /etc/sudoers.d/ubuntu

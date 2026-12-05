@@ -6,8 +6,7 @@
    Interactive goes through each category: all, pick (yes/no per step), or
    skip. It shows the plan and asks before doing anything. With `--all`, or
    when stdin isn't a terminal (CI), it selects everything without asking.
-2. Fetches the `dotbot` submodule (pinned to a release tag) and asks for sudo
-   once, keeping it fresh in the background.
+2. Asks for sudo once, keeping it fresh in the background.
 3. Runs the selected steps in catalog order (the `STEPS` list at the top of
    the file). `base` always runs first. A step is a script, run as
    `INSTALL_STEP=<id> bash scripts/<tool>.sh [args]`, or a config layer.
@@ -18,10 +17,21 @@ through `lib.sh`; `./install` adds one for a script that couldn't start.
 
 ## Config layers
 
-A layer step runs Dotbot twice on the layer's `install.conf.yaml`: first
-`clean`, `link` and `create` (captured, to count changes and backups), then
-any other directive. The private layers (`personal`, `picpay`) are cloned
-first; that fails cleanly without an SSH key on GitHub.
+A layer step (`link_layer` in `./install`) reads the layer's `links` file, one
+`target source` pair per line, `~` allowed in the target, source relative to
+the layer. For each line it:
+
+- leaves a link that already points at the source alone;
+- replaces a link that points elsewhere;
+- moves a real file or folder to `<target>.backup.<time>`, then links;
+- creates the parent folder when it's missing.
+
+Then it removes broken links into the layer in the folders it linked into,
+which cleans up after a line is deleted. Links are absolute. A missing source
+fails the step with the reason; the other lines still run.
+
+The private `personal` layer is cloned first; that fails cleanly
+without an SSH key on GitHub, or when the layer has no `links` file.
 
 The configs step runs before the terminal steps, so oh-my-zsh finds our
 `~/.zshrc` and keeps it.
@@ -57,7 +67,7 @@ whole folder would put them in the repo, so the personal layer links only
 ## Tests
 
 `tests/run_tests.sh` (or `make test`) builds `tests/docker/ubuntu-*/Dockerfile`.
-Each image has only sudo, git, python3 and certificates, plus the stock `ubuntu`
+Each image has only sudo, git and certificates, plus the stock `ubuntu`
 user with passwordless sudo. Then it runs `tests/smoke.sh` inside:
 
 1. Clones committed HEAD from the read-only mount (`WORKTREE=1` copies the

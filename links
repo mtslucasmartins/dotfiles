@@ -1,0 +1,8 @@
+# Links made by ./install's "configs" step: target, then source (relative to
+# this folder). An existing real file at the target is moved aside to
+# <target>.backup.<time>; broken links into this repo are removed.
+~/.zshrc          zsh/.zshrc
+~/.zsh_profile    zsh/.zsh_profile
+~/.vimrc          vim/.vimrc
+~/.tmux.conf      tmux/.tmux.conf
+~/.tool-versions  asdf/.tool-versions

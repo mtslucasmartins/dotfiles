@@ -3,8 +3,7 @@
 #   ./install                interactive: everything, or choose per category
 #   ./install --all          everything, no questions (also what happens when
 #                            not run from a terminal, e.g. in CI)
-#   ./install work           also offer the PicPay work layer
-#   ./install --public-only  leave out the private layers (personal, work)
+#   ./install --public-only  leave out the private personal layer
 #   ./install --dry-run      ask and show the plan, but install nothing
 #
 # A failure doesn't stop the run: every selected step is tried, and a summary
@@ -17,15 +16,12 @@
 set -uo pipefail
 
 readonly BASEDIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly DOTBOT="$BASEDIR/dotbot/bin/dotbot"
-# Captured, to tell whether links changed; any other directive runs after.
-readonly LINK_DIRECTIVES=(clean link create)
 
 # --- Catalog -----------------------------------------------------------------
 # One step per line, in the order they run:
 #   id | os (any, linux, macos) | category | label | command
 # command is a script with its arguments, or `:layer DIR` to link a layer's
-# configs (DIR's install.conf.yaml; "." is this repo). The "base" category
+# configs (DIR's `links` file; "." is this repo). The "base" category
 # isn't offered: it always runs.
 readonly STEPS=(
 	"base|any|base|Base packages|scripts/base.sh"
@@ -35,7 +31,6 @@ readonly STEPS=(
 	"jq|any|common|jq|scripts/common.sh jq"
 	"configs|any|links|dotfiles (zsh, vim, tmux, asdf)|:layer ."
 	"personal|any|links|personal (private)|:layer personal"
-	"work|any|links|work: PicPay (private)|:layer picpay"
 	"zsh|any|terminal|zsh|scripts/zsh.sh"
 	"oh-my-zsh|any|terminal|Oh My Zsh|scripts/oh-my-zsh.sh"
 	"starship|any|terminal|Starship|scripts/starship.sh"
@@ -79,7 +74,7 @@ INSTALL_REPORT="$(mktemp)"
 export INSTALL_REPORT
 SUDO_KEEPALIVE=""
 SELECTED=" "          # space-separated step ids
-WORK=0 PERSONAL=1 DRY_RUN=0
+PERSONAL=1 DRY_RUN=0
 
 if [[ -t 1 ]]; then
 	readonly GREEN=$'\033[32m' RED=$'\033[31m' CYAN=$'\033[36m' DIM=$'\033[2m' BOLD=$'\033[1m' RESET=$'\033[0m'
@@ -88,7 +83,7 @@ else
 fi
 
 function usage {
-	echo "Usage: ./install [--all] [--dry-run] [work] [--public-only]"
+	echo "Usage: ./install [--all] [--dry-run] [--public-only]"
 }
 
 function is_macos { [[ $(uname -s) == Darwin ]]; }
@@ -103,7 +98,6 @@ function applies {
 	esac
 	case "$id" in
 		personal) ((PERSONAL)) || return 1 ;;
-		work) ((WORK)) || return 1 ;;
 	esac
 	return 0
 }
@@ -280,43 +274,76 @@ EOF
 		report failed "$row" "can't clone the submodule (no SSH key on GitHub?)"
 		return 1
 	fi
-	if [[ ! -f "$BASEDIR/$name/install.conf.yaml" ]]; then
-		echo "[install] ERROR: $name/install.conf.yaml not found." >&2
-		report failed "$row" "$name/install.conf.yaml not found"
+	if [[ ! -f "$BASEDIR/$name/links" ]]; then
+		echo "[install] ERROR: $name/links not found." >&2
+		report failed "$row" "$name/links not found"
 		return 1
 	fi
 }
 
-# Links a layer's configs with dotbot and reports them as one row.
+# Links a layer's configs from its `links` file and reports them as one row.
+# Each line is `target source`, source relative to the layer. A link that
+# already points at the source is left alone, a wrong link is replaced, and a
+# real file or folder is moved to <target>.backup.<time>. Then broken links
+# into the layer, next to its targets, are removed.
 function link_layer {
-	local dir="$1" row="$2" out code failed_before changes backups problems
-	failed_before="$(count_failed)"
+	local dir="$1" row="$2" stamp target src current parent dirs="" changes=0
+	local backups="" problems="" f
+	stamp="$(date +%Y%m%d-%H%M%S)"
 
-	# Existing files are backed up (see `backup` in the configs), so a
-	# leftover ~/.zshrc doesn't fail the run.
-	out="$(mktemp)"
-	"$DOTBOT" -d "$dir" -c "$dir/install.conf.yaml" --only "${LINK_DIRECTIVES[@]}" 2>&1 | tee "$out"
-	code=${PIPESTATUS[0]}
-	# Plain text for grep, whatever dotbot decided about colors.
-	sed -i.bak $'s/\033\\[[0-9;]*m//g' "$out" && rm -f "$out.bak"
-	changes="$(grep -cE '^(Creating|Removing|Backed up)' "$out")"
-	backups="$(sed -nE 's/^Backed up file ([^ ]+) to .*/\1/p' "$out" | paste -sd ' ' -)"
-	if ((code != 0)); then
-		problems="$(grep -E 'already exists|[Ff]ailed|Nonexistent|[Ee]rror' "$out" | head -n 3 | paste -sd ';' -)"
-		report failed "$row" "${problems:-dotbot exited with $code}"
+	while read -r target src; do
+		case "$target" in ''|'#'*) continue ;; esac
+		if [[ -z $src ]]; then
+			problems="$problems; $target: no source in $dir/links"
+			continue
+		fi
+		target="${target/#\~/$HOME}"
+		src="$dir/$src"
+		if [[ ! -e $src ]]; then
+			problems="$problems; $target: $src doesn't exist"
+			continue
+		fi
+		parent="$(dirname -- "$target")"
+		case " $dirs " in *" $parent "*) ;; *) dirs="$dirs $parent" ;; esac
+
+		if [[ -L $target ]]; then
+			current="$(readlink -- "$target")"
+			[[ $current == "$src" ]] && continue
+			rm -f -- "$target"
+			echo "Relinking $target -> $src (was $current)"
+		elif [[ -e $target ]]; then
+			mv -- "$target" "$target.backup.$stamp" || { problems="$problems; can't back up $target"; continue; }
+			backups="$backups $target"
+			echo "Backed up $target to $target.backup.$stamp"
+		else
+			mkdir -p -- "$parent" || { problems="$problems; can't create $parent"; continue; }
+		fi
+		if ln -s -- "$src" "$target"; then
+			echo "Linked $target -> $src"
+			changes=$((changes + 1))
+		else
+			problems="$problems; can't link $target"
+		fi
+	done < "$dir/links"
+
+	# Broken links left by entries removed from the file. Only links into
+	# this layer, so other tools' dead links stay.
+	for parent in $dirs; do
+		for f in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
+			[[ -L $f && ! -e $f ]] || continue
+			case "$(readlink -- "$f")" in
+				"$dir"/*) rm -f -- "$f" && echo "Removed broken link $f" && changes=$((changes + 1)) ;;
+			esac
+		done
+	done
+
+	if [[ -n $problems ]]; then
+		report failed "$row" "${problems#; }"
 	elif ((changes > 0)); then
-		report success "$row" "$changes link change(s)${backups:+; backed up: $backups}"
+		report success "$row" "$changes link change(s)${backups:+; backed up:$backups}"
 	else
+		echo "All links in place."
 		report unchanged "$row"
-	fi
-	rm -f "$out"
-
-	# Anything else the layer's config does; only catch a failure here when
-	# the links part didn't already report one.
-	"$DOTBOT" -d "$dir" -c "$dir/install.conf.yaml" --except "${LINK_DIRECTIVES[@]}" >/dev/null
-	code=$?
-	if ((code != 0)) && (($(count_failed) == failed_before)); then
-		report failed "$row" "dotbot exited with $code; see the output above"
 	fi
 }
 
@@ -395,16 +422,11 @@ function main {
 		case "$arg" in
 			--all|-y|--yes) all=1 ;;
 			--dry-run) DRY_RUN=1 ;;
-			work) WORK=1 ;;
 			--public-only) PERSONAL=0 ;;
 			-h|--help) usage; exit 0 ;;
 			*) usage >&2; exit 2 ;;
 		esac
 	done
-	if ((WORK && !PERSONAL)); then
-		echo "[install] 'work' and '--public-only' can't be combined." >&2
-		exit 2
-	fi
 
 	cd "$BASEDIR" || exit 1
 	trap cleanup EXIT
@@ -425,8 +447,6 @@ function main {
 		exit 0
 	fi
 
-	out="$(git submodule update --init --recursive dotbot 2>&1)" \
-		|| { printf '%s\n' "$out" >&2; echo "[install] can't fetch dotbot." >&2; exit 1; }
 	cache_sudo
 	run_selected
 
