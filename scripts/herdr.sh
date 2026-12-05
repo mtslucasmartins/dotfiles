@@ -5,4 +5,4 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 skip_if_installed herdr
 
 curl -fsSL https://herdr.dev/install.sh | sh
-has herdr || { log "install failed" >&2; exit 1; }
+has herdr || fail "installer ran, but herdr is not on PATH"

@@ -4,10 +4,10 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 skip_if_installed gcloud
 
 if is_macos; then
-	brew install --quiet --cask gcloud-cli
+	brew_install --cask gcloud-cli
 else
 	add_apt_repo google-cloud-sdk https://packages.cloud.google.com/apt/doc/apt-key.gpg \
 		"deb [signed-by=KEYRING] https://packages.cloud.google.com/apt cloud-sdk main"
 	apt_install google-cloud-cli
 fi
-has gcloud || { log "install failed" >&2; exit 1; }
+has gcloud || fail "installer ran, but gcloud is not on PATH"

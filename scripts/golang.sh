@@ -7,14 +7,13 @@ readonly GO_VERSION="${GO_VERSION:-1.27.3}"
 readonly GO_ROOT=/usr/local/go
 
 if [[ -x $GO_ROOT/bin/go ]] && "$GO_ROOT/bin/go" version | grep -q "go$GO_VERSION "; then
-	log "go $GO_VERSION already installed, skipping"
-	exit 0
+	unchanged "go $GO_VERSION already installed, skipping"
 fi
 
 case "$(uname -m)" in
 	x86_64|amd64) arch=amd64 ;;
 	aarch64|arm64) arch=arm64 ;;
-	*) log "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+	*) fail "unsupported architecture: $(uname -m)" ;;
 esac
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 

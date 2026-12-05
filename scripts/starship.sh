@@ -5,4 +5,4 @@ skip_if_installed starship
 
 mkdir -p "$HOME/.local/bin"
 curl -fsSL https://starship.rs/install.sh | sh -s -- --yes --bin-dir "$HOME/.local/bin" >/dev/null
-has starship || { log "install failed" >&2; exit 1; }
+has starship || fail "installer ran, but starship is not on PATH"

@@ -4,6 +4,7 @@
     link:
       create: true    # create parent directories
       relink: true    # replace links that point elsewhere
+      backup: true    # move an existing real file aside (~/.zshrc.dotbot-backup.<time>)
     shell:
       stdout: true    # show installer output
       stderr: true
@@ -31,4 +32,8 @@
     - [scripts/awscli.sh, AWS CLI]
     - [scripts/gcloud.sh, Google Cloud CLI]
     - [scripts/heroku.sh, Heroku CLI]
+    - [scripts/claude.sh, Claude Code]
+    - [scripts/codex.sh, Codex CLI]
+    - [scripts/cursor-agent.sh, Cursor agent CLI]
+    - [scripts/zed.sh, Zed]
     - [scripts/default-shell.sh, Default shell -> zsh]

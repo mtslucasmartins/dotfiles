@@ -105,6 +105,12 @@ function verify {
 	tool heroku     'heroku --version'
 	echo
 
+	tool claude     'claude --version'
+	tool codex      'codex --version'
+	tool cursor     'agent --version'
+	tool zed        'command -v zed'
+	echo
+
 	check "~/.zshrc is linked."        test -L "$HOME/.zshrc"
 	check "~/.vimrc is linked."        test -L "$HOME/.vimrc"
 	check "~/.tmux.conf is linked."    test -L "$HOME/.tmux.conf"

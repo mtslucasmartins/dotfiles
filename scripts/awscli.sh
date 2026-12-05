@@ -5,12 +5,12 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 skip_if_installed aws
 
 if is_macos; then
-	brew install --quiet awscli
+	brew_install awscli
 else
 	case "$(uname -m)" in
 		x86_64|amd64) arch=x86_64 ;;
 		aarch64|arm64) arch=aarch64 ;;
-		*) log "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+		*) fail "unsupported architecture: $(uname -m)" ;;
 	esac
 	tmp="$(mktemp -d)"
 	curl -fsSL --retry 3 -o "$tmp/awscli.zip" "https://awscli.amazonaws.com/awscli-exe-linux-$arch.zip"
@@ -18,4 +18,4 @@ else
 	sudo "$tmp/aws/install"
 	rm -rf "$tmp"
 fi
-has aws || { log "install failed" >&2; exit 1; }
+has aws || fail "installer ran, but aws is not on PATH"

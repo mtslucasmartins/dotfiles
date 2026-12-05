@@ -6,14 +6,61 @@
 #
 # Layers run in order, so later ones win where paths overlap:
 #   install.conf.yaml -> personal/install.conf.yaml -> picpay/install.conf.yaml
+#
+# A failure doesn't stop the run: every step is tried, and a summary at the end
+# lists what changed (success), what was already there (unchanged) and what
+# failed. Exits 1 when anything failed. Fix it and re-run; finished steps skip.
+#
+# Keep this file bash 3.2 compatible: that's what a fresh Mac runs it with.
 
-set -euo pipefail
+set -uo pipefail
 
 readonly BASEDIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly DOTBOT="$BASEDIR/dotbot/bin/dotbot"
+# Run first and captured, to tell whether links changed. Everything else runs
+# after, uncaptured: the scripts in scripts/ add their own summary rows.
+readonly LINK_DIRECTIVES=(clean link create)
+
+# Rows: STATUS<TAB>NAME<TAB>DETAIL. scripts/lib.sh appends to the same file.
+INSTALL_REPORT="$(mktemp)"
+export INSTALL_REPORT
+SUDO_KEEPALIVE=""
+
+if [[ -t 1 ]]; then
+	readonly GREEN=$'\033[32m' RED=$'\033[31m' DIM=$'\033[2m' BOLD=$'\033[1m' RESET=$'\033[0m'
+else
+	readonly GREEN="" RED="" DIM="" BOLD="" RESET=""
+fi
 
 function usage {
 	echo "Usage: ./install [work] [--public-only]"
+}
+
+function report {
+	printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$INSTALL_REPORT"
+}
+
+function count_failed {
+	grep -c '^failed' "$INSTALL_REPORT" || true
+}
+
+# Ask for sudo once, upfront, and keep it fresh: Homebrew's non-interactive
+# installer, apt, Go and chsh need it, and a prompt halfway through is easy
+# to miss. Declining is fine; the steps that need it fail and get reported.
+function cache_sudo {
+	((EUID == 0)) && return 0
+	command -v sudo >/dev/null 2>&1 || return 0
+	if ! sudo -n true 2>/dev/null; then
+		echo "[install] some steps need sudo (packages, Homebrew, Go, login shell)."
+		sudo -v || { echo "[install] no sudo: steps that need it will fail." >&2; return 0; }
+	fi
+	( while sleep 50; do sudo -n true 2>/dev/null; kill -0 "$$" 2>/dev/null || exit; done ) &
+	SUDO_KEEPALIVE=$!
+}
+
+function cleanup {
+	[[ -n $SUDO_KEEPALIVE ]] && kill "$SUDO_KEEPALIVE" 2>/dev/null
+	rm -f "$INSTALL_REPORT"
 }
 
 # Clones a private submodule. They use SSH, so a new machine needs a key on
@@ -33,18 +80,78 @@ $(printf '%s\n' "$out" | tail -n 2 | sed 's/^/          /')
     ./install                     # re-run; finished steps are skipped
 
 EOF
+		report failed "layer: $name" "can't clone the submodule (no SSH key on GitHub?)"
 		return 1
 	fi
 	if [[ ! -f "$BASEDIR/$name/install.conf.yaml" ]]; then
 		echo "[install] ERROR: $name/install.conf.yaml not found." >&2
+		report failed "layer: $name" "$name/install.conf.yaml not found"
 		return 1
 	fi
 }
 
 function run_layer {
-	local dir="$1"
-	echo "[install] layer: ${dir#"$BASEDIR"/}"
-	"$DOTBOT" -x -d "$dir" -c "$dir/install.conf.yaml"
+	local dir="$1" name="$2" out code failed_before changes backups problems
+	echo "${BOLD}[install] layer: $name${RESET}"
+	failed_before="$(count_failed)"
+
+	# 1. Links. Existing files are backed up (see `backup` in the configs),
+	#    so a leftover ~/.zshrc no longer fails the run.
+	out="$(mktemp)"
+	"$DOTBOT" -d "$dir" -c "$dir/install.conf.yaml" --only "${LINK_DIRECTIVES[@]}" 2>&1 | tee "$out"
+	code=${PIPESTATUS[0]}
+	# Plain text for grep, whatever dotbot decided about colors.
+	sed -i.bak $'s/\033\\[[0-9;]*m//g' "$out" && rm -f "$out.bak"
+	changes="$(grep -cE '^(Creating|Removing|Backed up)' "$out")"
+	backups="$(sed -nE 's/^Backed up file ([^ ]+) to .*/\1/p' "$out" | paste -sd ' ' -)"
+	if ((code != 0)); then
+		problems="$(grep -E 'already exists|[Ff]ailed|Nonexistent|[Ee]rror' "$out" | head -n 3 | paste -sd ';' -)"
+		report failed "links ($name)" "${problems:-dotbot exited with $code}"
+	elif ((changes > 0)); then
+		report success "links ($name)" "$changes change(s)${backups:+; backed up: $backups}"
+	else
+		report unchanged "links ($name)"
+	fi
+	rm -f "$out"
+
+	# 2. Everything else. Each script adds its own row; this only catches a
+	#    failure nothing reported (bad config, a script that can't start).
+	"$DOTBOT" -d "$dir" -c "$dir/install.conf.yaml" --except "${LINK_DIRECTIVES[@]}"
+	code=$?
+	if ((code != 0)) && (($(count_failed) == failed_before)); then
+		report failed "layer: $name" "dotbot exited with $code; see the output above"
+	fi
+}
+
+# Prints the rows of one status: one per line for success/failed (they carry
+# details), a single wrapped list for unchanged (there are many, no details).
+function print_group {
+	local status="$1" label="$2" color="$3" n rows name detail width
+	rows="$(grep "^$status	" "$INSTALL_REPORT")"
+	[[ -n $rows ]] || return 0
+	n="$(printf '%s\n' "$rows" | wc -l | tr -d ' ')"
+	printf '\n%s%s (%d)%s\n' "$color$BOLD" "$label" "$n" "$RESET"
+	if [[ $status == unchanged ]]; then
+		printf '%s\n' "$rows" | cut -f2 | paste -sd ',' - | sed 's/,/, /g' \
+			| fold -s -w 76 | sed "s/^/  $DIM/; s/\$/$RESET/"
+		return 0
+	fi
+	width="$(printf '%s\n' "$rows" | cut -f2 | awk '{ if (length > w) w = length } END { print w }')"
+	while IFS=$'\t' read -r _ name detail; do
+		printf '  %s%-*s%s  %s%s%s\n' "$color" "$width" "$name" "$RESET" "$DIM" "$detail" "$RESET"
+	done <<< "$rows"
+}
+
+function print_summary {
+	printf '\n%s======================== Summary ========================%s\n' "$BOLD" "$RESET"
+	print_group success   success   "$GREEN"
+	print_group unchanged unchanged ""
+	print_group failed    failed    "$RED"
+	if (($(count_failed) > 0)); then
+		printf '\n%sFix the failures above and re-run ./install (finished steps skip).%s\n' "$RED" "$RESET"
+	else
+		printf '\n%sAll good.%s\n' "$GREEN" "$RESET"
+	fi
 }
 
 function main {
@@ -62,22 +169,24 @@ function main {
 		exit 2
 	fi
 
-	cd "$BASEDIR"
-	git submodule update --init --recursive dotbot
+	cd "$BASEDIR" || exit 1
+	trap cleanup EXIT
+	git submodule update --init --recursive dotbot || { echo "[install] can't fetch dotbot." >&2; exit 1; }
+	cache_sudo
 
 	# Public first: even without access to the private layers, the machine
 	# gets its shell and tools.
-	run_layer "$BASEDIR"
-	((personal)) || { echo "[install] done (public only)."; exit 0; }
+	run_layer "$BASEDIR" public
 
-	get_submodule personal || exit 1
-	run_layer "$BASEDIR/personal"
-
-	if ((work)); then
-		get_submodule picpay || exit 1
-		run_layer "$BASEDIR/picpay"
+	if ((personal)); then
+		get_submodule personal && run_layer "$BASEDIR/personal" personal
+		if ((work)); then
+			get_submodule picpay && run_layer "$BASEDIR/picpay" work
+		fi
 	fi
-	echo "[install] done."
+
+	print_summary
+	(($(count_failed) == 0))
 }
 
 main "$@"

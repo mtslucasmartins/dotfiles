@@ -28,6 +28,7 @@ for font in "${FONTS[@]}"; do
 	installed_any=1
 done
 
-if ((installed_any)) && has fc-cache; then
+((installed_any)) || unchanged "all fonts present"
+if has fc-cache; then
 	fc-cache -f "$TARGET" >/dev/null
 fi

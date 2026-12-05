@@ -3,8 +3,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
 if [[ -d $HOME/.oh-my-zsh ]]; then
-	log "already installed, skipping"
-	exit 0
+	unchanged "already installed, skipping"
 fi
 
 RUNZSH=no CHSH=no KEEP_ZSHRC=yes \

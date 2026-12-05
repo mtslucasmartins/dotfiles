@@ -2,7 +2,7 @@
 # Make zsh the login shell (takes effect on next login).
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 
-has zsh || { log "zsh not installed" >&2; exit 1; }
+has zsh || fail "zsh not installed"
 zsh_path="$(command -v zsh)"
 if is_macos; then
 	current="$(dscl . -read "/Users/$USER" UserShell | awk '{print $2}')"
@@ -10,9 +10,10 @@ else
 	current="$(getent passwd "$USER" | cut -d: -f7)"
 fi
 
-if [[ $current == "$zsh_path" ]]; then
-	log "already zsh, skipping"
-	exit 0
+# Any zsh counts: macOS ships /bin/zsh and Homebrew adds its own; no need to
+# swap one for the other (that would need sudo for nothing).
+if [[ ${current##*/} == zsh ]]; then
+	unchanged "already zsh ($current), skipping"
 fi
 
 grep -qxF "$zsh_path" /etc/shells || echo "$zsh_path" | sudo tee -a /etc/shells >/dev/null

@@ -23,6 +23,12 @@ already done.
 | Personal | `personal/install.conf.yaml` (private submodule) | always, unless `--public-only` |
 | Work | `picpay/install.conf.yaml` (private submodule) | with `./install work` |
 
+A failed step doesn't stop the run. Every step is tried, and at the end a
+summary lists what changed (**success**), what was already there
+(**unchanged**) and what **failed**, with the reason. Fix it and re-run;
+finished steps skip. An existing real file where a link goes (say a default
+`~/.zshrc`) is moved to `~/.zshrc.dotbot-backup.<time>` instead of failing.
+
 Later layers win where paths overlap. The private submodules use SSH. On a new
 machine without a key on GitHub, the public layer still installs, then
 `./install` stops with an error that shows how to add a key. Re-run it afterwards.
@@ -42,10 +48,15 @@ One script per tool in `scripts/`, run in order by `install.conf.yaml`:
 | `asdf.sh` | asdf, its plugins, and every version in `asdf/.tool-versions` (java, maven, nodejs, python, rust/cargo, uv) |
 | `gh.sh`, `gcloud.sh`, `heroku.sh` | GitHub, Google Cloud and Heroku CLIs from their official apt repos (Homebrew on macOS) |
 | `awscli.sh` | AWS CLI v2 from AWS's official installer (Homebrew on macOS) |
+| `claude.sh`, `codex.sh`, `cursor-agent.sh` | Claude Code, Codex and Cursor's agent CLI (`agent`) from their official installers → `~/.local/bin` |
+| `zed.sh` | Zed editor from Zed's installer (`/Applications` on macOS, `~/.local/zed.app` on Linux; `zed` CLI → `~/.local/bin`) |
 | `default-shell.sh` | Sets zsh as the login shell |
 
 To add a tool: write `scripts/<tool>.sh` (start with `source .../lib.sh` and
-`skip_if_installed <tool>`), then add a line to the `shell:` list.
+`skip_if_installed <tool>`), then add a line to the `shell:` list. In it, use
+`unchanged "msg"` when there's nothing to do, `fail "msg"` to stop with a
+reason, and `brew_install` on macOS. Don't set an EXIT trap: `lib.sh` uses it
+to report the outcome.
 
 ## Testing
 

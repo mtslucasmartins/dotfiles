@@ -16,8 +16,7 @@ if is_linux && has apt-get; then
 		dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed' || missing+=("$pkg")
 	done
 	if ((${#missing[@]} == 0)); then
-		log "all packages present, skipping"
-		exit 0
+		unchanged "all packages present, skipping"
 	fi
 	log "installing: ${missing[*]}"
 	sudo apt-get update -qq
@@ -25,11 +24,18 @@ if is_linux && has apt-get; then
 elif is_macos; then
 	if ! has brew; then
 		log "installing Homebrew"
-		NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+		# Non-interactive needs sudo already cached: ./install asks for it upfront.
+		NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" \
+			|| fail "Homebrew install failed (it needs an admin account and sudo)"
 		eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)"
 	fi
-	brew install --quiet "${BREW_PACKAGES[@]}"
+	missing=()
+	for pkg in "${BREW_PACKAGES[@]}"; do
+		brew list --versions "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+	done
+	((${#missing[@]})) || unchanged "all packages present, skipping"
+	log "installing: ${missing[*]}"
+	brew_install "${missing[@]}"
 else
-	log "unsupported system: $(uname -s) (need apt or macOS)" >&2
-	exit 1
+	fail "unsupported system: $(uname -s) (need apt or macOS)"
 fi

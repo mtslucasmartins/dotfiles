@@ -1,22 +1,75 @@
 # Shared helpers, sourced by the install scripts.
 # shellcheck shell=bash
 
-set -euo pipefail
+set -Eeuo pipefail
 
 # Tools installed per-user land here; make them visible during install too.
 export PATH="$HOME/.local/bin:$PATH"
 
-function log  { printf '  [%s] %s\n' "${SCRIPT_NAME:-${0##*/}}" "$*"; }
+STEP="${0##*/}"
+STEP="${STEP%.sh}"
+
+function log  { printf '  [%s] %s\n' "$STEP" "$*"; }
 function has  { command -v "$1" >/dev/null 2>&1; }
 function is_macos { [[ $(uname -s) == Darwin ]]; }
 function is_linux { [[ $(uname -s) == Linux ]]; }
 
-# Exit 0 early when a tool is already present (keeps re-runs cheap).
+# --- Outcome ----------------------------------------------------------------
+# ./install points INSTALL_REPORT at a file and prints it as a summary at the
+# end. Every script adds one row when it exits: STATUS<TAB>NAME<TAB>DETAIL,
+# where STATUS is success (changed something), unchanged or failed. A script
+# that exits non-zero is failed; one that calls `unchanged` is unchanged;
+# anything else is success. Run on their own, scripts report nothing.
+_outcome=success
+_detail=""
+
+# report STATUS NAME [DETAIL] — add a row (also for sub-steps, see asdf.sh).
+function report {
+	[[ -n ${INSTALL_REPORT:-} ]] || return 0
+	printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$INSTALL_REPORT"
+}
+
+# unchanged MESSAGE — nothing to do: log why and stop as "unchanged".
+function unchanged { log "$*"; _outcome=unchanged; exit 0; }
+
+# fail MESSAGE — stop as "failed", with MESSAGE in the summary.
+function fail { log "$*" >&2; _detail="$*"; exit 1; }
+
+# set -e stops at the first failing command; remember which one it was.
+function _on_err { [[ -n $_detail ]] || _detail="failed: $BASH_COMMAND"; }
+function _on_exit {
+	local code=$?
+	if ((code != 0)); then
+		report failed "$STEP" "${_detail:-exit code $code}"
+	else
+		report "$_outcome" "$STEP" "$_detail"
+	fi
+}
+trap _on_err ERR
+trap _on_exit EXIT
+
+# Stop as "unchanged" when a tool is already present (keeps re-runs cheap).
 function skip_if_installed {
 	if has "$1"; then
-		log "$1 already installed ($(command -v "$1")), skipping"
-		exit 0
+		unchanged "$1 already installed ($(command -v "$1")), skipping"
 	fi
+}
+
+# --- Homebrew (macOS) -------------------------------------------------------
+# Each script is its own process, so load brew's environment here: otherwise
+# only the script that installed brew could find it (/opt/homebrew isn't on
+# the default PATH on Apple Silicon).
+if ! has brew; then
+	for _brew in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+		[[ -x $_brew ]] && { eval "$("$_brew" shellenv)"; break; }
+	done
+	unset _brew
+fi
+
+# brew_install [--cask] PKG... — fails clearly when Homebrew is missing.
+function brew_install {
+	has brew || fail "Homebrew is not installed (it's set up by the packages step)"
+	brew install --quiet "$@"
 }
 
 # $USER isn't always set (containers, cron); fall back to the real account.
