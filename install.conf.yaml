@@ -33,6 +33,8 @@
     - [scripts/awscli.sh, AWS CLI]
     - [scripts/gcloud.sh, Google Cloud CLI]
     - [scripts/heroku.sh, Heroku CLI]
+    - [scripts/docker.sh, Docker + Compose (Colima on macOS)]
+    - [scripts/flatpak.sh, Flatpak + Flathub (Linux)]
     - [scripts/claude.sh, Claude Code]
     - [scripts/codex.sh, Codex CLI]
     - [scripts/cursor-agent.sh, Cursor agent CLI]

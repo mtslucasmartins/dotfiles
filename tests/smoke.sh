@@ -106,6 +106,17 @@ function verify {
 	tool heroku     'heroku --version'
 	echo
 
+	# Client side only: there's no engine to talk to in a container or CI VM.
+	tool docker     'docker --version'
+	tool compose    'docker compose version'
+	if [[ $(uname -s) == Darwin ]]; then
+		tool colima     'colima --version'
+	else
+		tool flatpak    'flatpak remotes --system --columns=name | grep -qx flathub'
+		check "You're in the docker group." bash -c 'getent group docker | grep -qw "$(id -un)"'
+	fi
+	echo
+
 	tool claude     'claude --version'
 	tool codex      'codex --version'
 	tool cursor     'agent --version'

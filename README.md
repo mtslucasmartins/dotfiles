@@ -49,6 +49,8 @@ One script per tool in `scripts/`, run in order by `install.conf.yaml`:
 | `dotnet.sh` | .NET SDK → `~/.dotnet` from Microsoft's `dotnet-install.sh`, pinned by `DOTNET_CHANNEL` (10.0 LTS); ICU via apt on Linux. Projects pick an SDK with `global.json` |
 | `gh.sh`, `gcloud.sh`, `heroku.sh` | GitHub, Google Cloud and Heroku CLIs from their official apt repos (Homebrew on macOS) |
 | `awscli.sh` | AWS CLI v2 from AWS's official installer (Homebrew on macOS) |
+| `docker.sh` | Linux: Docker Engine + Compose plugin from Docker's apt repo, and adds you to the `docker` group. macOS: Colima + docker CLI + Compose from Homebrew (`colima start` to run the engine) |
+| `flatpak.sh` | Flatpak + the Flathub remote (Linux only) |
 | `claude.sh`, `codex.sh`, `cursor-agent.sh` | Claude Code, Codex and Cursor's agent CLI (`agent`) from their official installers → `~/.local/bin` |
 | `zed.sh` | Zed editor from Zed's installer (`/Applications` on macOS, `~/.local/zed.app` on Linux; `zed` CLI → `~/.local/bin`) |
 | `default-shell.sh` | Sets zsh as the login shell |
