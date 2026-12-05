@@ -46,6 +46,7 @@ One script per tool in `scripts/`, run in order by `install.conf.yaml`:
 | `herdr.sh` | herdr → `~/.local/bin` (upgrade with `herdr update`) |
 | `golang.sh` | Go → `/usr/local/go`, pinned by `GO_VERSION` |
 | `asdf.sh` | asdf, its plugins, and every version in `asdf/.tool-versions` (java, maven, nodejs, python, rust/cargo, uv) |
+| `dotnet.sh` | .NET SDK → `~/.dotnet` from Microsoft's `dotnet-install.sh`, pinned by `DOTNET_CHANNEL` (10.0 LTS); ICU via apt on Linux. Projects pick an SDK with `global.json` |
 | `gh.sh`, `gcloud.sh`, `heroku.sh` | GitHub, Google Cloud and Heroku CLIs from their official apt repos (Homebrew on macOS) |
 | `awscli.sh` | AWS CLI v2 from AWS's official installer (Homebrew on macOS) |
 | `claude.sh`, `codex.sh`, `cursor-agent.sh` | Claude Code, Codex and Cursor's agent CLI (`agent`) from their official installers → `~/.local/bin` |

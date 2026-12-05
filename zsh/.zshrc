@@ -29,6 +29,12 @@ if command -v go >/dev/null 2>&1; then
 	export PATH="$PATH:$(go env GOPATH)/bin"
 fi
 
+# .NET (scripts/dotnet.sh installs the SDK into ~/.dotnet)
+if [[ -d $HOME/.dotnet ]]; then
+	export DOTNET_ROOT="$HOME/.dotnet"
+	export PATH="$PATH:$DOTNET_ROOT:$DOTNET_ROOT/tools"
+fi
+
 # Asdf
 export PATH="$PATH:${ASDF_DATA_DIR:-$HOME/.asdf}/shims"
 

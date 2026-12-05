@@ -97,6 +97,7 @@ function verify {
 	tool uv         'asdf which uv && uv --version'
 	tool rust       'asdf which rustc && rustc --version'
 	tool cargo      'asdf which cargo && cargo --version'
+	tool dotnet     'dotnet --list-sdks | grep -q "^10\\."'
 	echo
 
 	tool gh         'gh --version'
