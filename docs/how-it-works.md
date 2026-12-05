@@ -2,39 +2,48 @@
 
 ## `./install`
 
-1. Initializes the `dotbot` submodule (pinned to a release tag).
-2. Runs Dotbot on the **public** layer, `install.conf.yaml`.
-3. Tries `git submodule update --init personal`. If that works and
-   `personal/install.conf.yaml` exists, runs that layer too.
-4. With `work`, does the same for `picpay`.
+1. Prints the OS it found, then asks for a full or an interactive install.
+   Interactive goes through each category: all, pick (yes/no per step), or
+   skip. It shows the plan and asks before doing anything. With `--all`, or
+   when stdin isn't a terminal (CI), it selects everything without asking.
+2. Fetches the `dotbot` submodule (pinned to a release tag) and asks for sudo
+   once, keeping it fresh in the background.
+3. Runs the selected steps in catalog order (the `STEPS` list at the top of
+   the file). `base` always runs first. A step is a script, run as
+   `INSTALL_STEP=<id> bash scripts/<tool>.sh [args]`, or a config layer.
+4. Prints the summary: success, unchanged, failed, and what wasn't selected.
 
-Dotbot runs with `-x`: the first failing step stops the run with a non-zero
-exit, and the steps after it don't run.
+Nothing stops at a failure. Each script adds its own row to the summary
+through `lib.sh`; `./install` adds one for a script that couldn't start.
 
-## Inside a layer
+## Config layers
 
-Directives run top to bottom:
+A layer step runs Dotbot twice on the layer's `install.conf.yaml`: first
+`clean`, `link` and `create` (captured, to count changes and backups), then
+any other directive. The private layers (`personal`, `picpay`) are cloned
+first; that fails cleanly without an SSH key on GitHub.
 
-- `defaults`: links create parent directories and replace stale links; shell
-  steps show their output.
-- `clean`: removes dead symlinks that point into the repo.
-- `link`: creates symlinks. This runs **before** the installers so oh-my-zsh
-  finds our `~/.zshrc` and keeps it.
-- `shell`: runs `scripts/*.sh` one by one, in order.
+The configs step runs before the terminal steps, so oh-my-zsh finds our
+`~/.zshrc` and keeps it.
 
 ## Writing an install script
 
 ```bash
 #!/usr/bin/env bash
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"   # set -euo pipefail, helpers
-skip_if_installed mytool                            # exit 0 if already there
+skip_if_installed mytool                            # "unchanged" if already there
 
 curl -fsSL https://example.com/install.sh | sh
-has mytool || { log "install failed" >&2; exit 1; }
+has mytool || fail "installer ran, but mytool is not on PATH"
 ```
 
-`lib.sh` provides `log`, `has`, `is_linux`, `is_macos` and `skip_if_installed`,
-puts `~/.local/bin` on `PATH`, and sets `USER` when it's missing.
+`lib.sh` provides `log`, `has`, `is_linux`, `is_macos`, `skip_if_installed`,
+`unchanged`, `fail`, `install_packages` (apt or Homebrew, only what's missing)
+and `brew_install`. It puts `~/.local/bin` on `PATH`, loads Homebrew's
+environment, sets `USER` when it's missing, and reports the script's outcome
+on exit, so scripts must not set their own EXIT trap.
+
+Then add the script to the `STEPS` catalog in `./install`.
 
 Keep each tool in its own script so a changed installer is a one-file fix. Pin a
 version when the installer supports it (see `NERD_FONTS_VERSION` in `fonts.sh`).
@@ -53,7 +62,8 @@ user with passwordless sudo. Then it runs `tests/smoke.sh` inside:
 
 1. Clones committed HEAD from the read-only mount (`WORKTREE=1` copies the
    working tree instead). Private submodules are cloned from the host's checkout.
-2. Runs `./install` twice. Both runs must exit 0.
+2. Runs `./install` twice (no terminal, so it installs everything). Both runs
+   must exit 0.
 3. Checks tools, symlinks, login shell, and `zsh -i -c exit` with empty stderr.
 
 Docker can't run macOS. Use a GitHub Actions `macos-latest` runner, or Tart on an

@@ -6,7 +6,9 @@ set -Eeuo pipefail
 # Tools installed per-user land here; make them visible during install too.
 export PATH="$HOME/.local/bin:$PATH"
 
-STEP="${0##*/}"
+# ./install names the step (INSTALL_STEP=python for `asdf.sh python`); run on
+# their own, scripts are named after their file.
+STEP="${INSTALL_STEP:-${0##*/}}"
 STEP="${STEP%.sh}"
 
 function log  { printf '  [%s] %s\n' "$STEP" "$*"; }
@@ -97,7 +99,36 @@ function add_apt_repo {
 	sudo apt-get update -qq
 }
 
-# apt_install PKG... — quiet, non-interactive install.
+# apt_install PKG... — quiet, non-interactive install. If it fails (stale or
+# empty package lists on a fresh machine), refreshes the lists and retries once.
 function apt_install {
+	has apt-get || fail "apt-get not found (only apt-based Linux is supported)"
+	sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@" >/dev/null 2>&1 \
+		&& return 0
+	log "refreshing apt package lists"
+	sudo apt-get update -qq
 	sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@" >/dev/null
+}
+
+# missing_packages PKG... — prints the ones not installed (apt or Homebrew).
+# grep without -q: with pipefail, -q can turn a match into a failure.
+function missing_packages {
+	local pkg
+	for pkg in "$@"; do
+		if is_macos; then
+			brew list --versions "$pkg" >/dev/null 2>&1 || echo "$pkg"
+		else
+			dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep 'install ok installed' >/dev/null || echo "$pkg"
+		fi
+	done
+}
+
+# install_packages PKG... — installs the missing ones with apt or Homebrew.
+# Returns 1 when everything was already there (nothing to do).
+function install_packages {
+	local missing
+	missing=($(missing_packages "$@"))
+	((${#missing[@]})) || return 1
+	log "installing: ${missing[*]}"
+	if is_macos; then brew_install "${missing[@]}"; else apt_install "${missing[@]}"; fi
 }

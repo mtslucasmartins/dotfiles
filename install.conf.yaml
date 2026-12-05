@@ -1,13 +1,11 @@
-# Public layer: every machine. Directives run top to bottom.
+# Public layer: the config links. The tools are installed by ./install,
+# which runs scripts/ (see the catalog in ./install).
 
 - defaults:
     link:
       create: true    # create parent directories
       relink: true    # replace links that point elsewhere
       backup: true    # move an existing real file aside (~/.zshrc.dotbot-backup.<time>)
-    shell:
-      stdout: true    # show installer output
-      stderr: true
 
 - clean: ['~']
 
@@ -18,25 +16,3 @@
     ~/.vimrc: vim/.vimrc
     ~/.tmux.conf: tmux/.tmux.conf
     ~/.tool-versions: asdf/.tool-versions
-
-# Each tool has its own script; all of them skip when already installed.
-- shell:
-    - [scripts/packages.sh, System packages]
-    - [scripts/oh-my-zsh.sh, Oh My Zsh]
-    - [scripts/starship.sh, Starship]
-    - [scripts/fonts.sh, Nerd Fonts]
-    - [scripts/herdr.sh, herdr]
-    - [scripts/golang.sh, Go]
-    - [scripts/asdf.sh, asdf + languages from ~/.tool-versions]
-    - [scripts/dotnet.sh, .NET SDK]
-    - [scripts/gh.sh, GitHub CLI]
-    - [scripts/awscli.sh, AWS CLI]
-    - [scripts/gcloud.sh, Google Cloud CLI]
-    - [scripts/heroku.sh, Heroku CLI]
-    - [scripts/docker.sh, Docker + Compose (Colima on macOS)]
-    - [scripts/flatpak.sh, Flatpak + Flathub (Linux)]
-    - [scripts/claude.sh, Claude Code]
-    - [scripts/codex.sh, Codex CLI]
-    - [scripts/cursor-agent.sh, Cursor agent CLI]
-    - [scripts/zed.sh, Zed]
-    - [scripts/default-shell.sh, Default shell -> zsh]

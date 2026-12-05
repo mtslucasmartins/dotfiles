@@ -11,6 +11,9 @@ else
 	readonly TARGET="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
 fi
 
+# fc-cache (fontconfig) makes new fonts visible on Linux.
+is_linux && ! has fc-cache && install_packages fontconfig
+
 installed_any=0
 for font in "${FONTS[@]}"; do
 	dir="$TARGET/$font"

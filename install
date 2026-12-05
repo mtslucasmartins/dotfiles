@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Bootstrap a machine:
-#   ./install                public + personal (personal is required)
-#   ./install work           also the PicPay work layer (required too)
-#   ./install --public-only  public layer only (e.g. a shared or throwaway box)
+#   ./install                interactive: everything, or choose per category
+#   ./install --all          everything, no questions (also what happens when
+#                            not run from a terminal, e.g. in CI)
+#   ./install work           also offer the PicPay work layer
+#   ./install --public-only  leave out the private layers (personal, work)
+#   ./install --dry-run      ask and show the plan, but install nothing
 #
-# Layers run in order, so later ones win where paths overlap:
-#   install.conf.yaml -> personal/install.conf.yaml -> picpay/install.conf.yaml
-#
-# A failure doesn't stop the run: every step is tried, and a summary at the end
-# lists what changed (success), what was already there (unchanged) and what
-# failed. Exits 1 when anything failed. Fix it and re-run; finished steps skip.
+# A failure doesn't stop the run: every selected step is tried, and a summary
+# at the end lists what changed (success), what was already there (unchanged)
+# and what failed. Exits 1 when anything failed. Fix it and re-run; finished
+# steps skip.
 #
 # Keep this file bash 3.2 compatible: that's what a fresh Mac runs it with.
 
@@ -17,25 +18,221 @@ set -uo pipefail
 
 readonly BASEDIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly DOTBOT="$BASEDIR/dotbot/bin/dotbot"
-# Run first and captured, to tell whether links changed. Everything else runs
-# after, uncaptured: the scripts in scripts/ add their own summary rows.
+# Captured, to tell whether links changed; any other directive runs after.
 readonly LINK_DIRECTIVES=(clean link create)
 
+# --- Catalog -----------------------------------------------------------------
+# One step per line, in the order they run:
+#   id | os (any, linux, macos) | category | label | command
+# command is a script with its arguments, or `:layer DIR` to link a layer's
+# configs (DIR's install.conf.yaml; "." is this repo). The "base" category
+# isn't offered: it always runs.
+readonly STEPS=(
+	"base|any|base|Base packages|scripts/base.sh"
+	"vim|any|common|vim|scripts/common.sh vim"
+	"tmux|any|common|tmux|scripts/common.sh tmux"
+	"tree|any|common|tree|scripts/common.sh tree"
+	"jq|any|common|jq|scripts/common.sh jq"
+	"configs|any|links|dotfiles (zsh, vim, tmux, asdf)|:layer ."
+	"personal|any|links|personal (private)|:layer personal"
+	"work|any|links|work: PicPay (private)|:layer picpay"
+	"zsh|any|terminal|zsh|scripts/zsh.sh"
+	"oh-my-zsh|any|terminal|Oh My Zsh|scripts/oh-my-zsh.sh"
+	"starship|any|terminal|Starship|scripts/starship.sh"
+	"fonts|any|terminal|Nerd Fonts|scripts/fonts.sh"
+	"herdr|any|terminal|herdr|scripts/herdr.sh"
+	"go|any|sdks|Go|scripts/golang.sh"
+	"java|any|sdks|Java|scripts/asdf.sh java"
+	"maven|any|sdks|Maven|scripts/asdf.sh maven"
+	"nodejs|any|sdks|Node.js|scripts/asdf.sh nodejs"
+	"python|any|sdks|Python|scripts/asdf.sh python"
+	"rust|any|sdks|Rust|scripts/asdf.sh rust"
+	"uv|any|sdks|uv|scripts/asdf.sh uv"
+	"dotnet|any|sdks|.NET|scripts/dotnet.sh"
+	"docker|linux|containers|Docker + Compose|scripts/docker.sh"
+	"docker|macos|containers|Docker + Compose (Colima)|scripts/docker.sh"
+	"flatpak|linux|containers|Flatpak + Flathub|scripts/flatpak.sh"
+	"gh|any|devtools|GitHub CLI|scripts/gh.sh"
+	"claude|any|devtools|Claude Code|scripts/claude.sh"
+	"codex|any|devtools|Codex|scripts/codex.sh"
+	"cursor-agent|any|devtools|Cursor agent|scripts/cursor-agent.sh"
+	"zed|any|devtools|Zed|scripts/zed.sh"
+	"gcloud|any|cloud|Google Cloud CLI|scripts/gcloud.sh"
+	"awscli|any|cloud|AWS CLI|scripts/awscli.sh"
+	"heroku|any|cloud|Heroku CLI|scripts/heroku.sh"
+	"default-shell|any|terminal|zsh as login shell|scripts/default-shell.sh"
+)
+# The order categories are offered in: id|title.
+readonly CATEGORIES=(
+	"terminal|Terminal"
+	"common|Common tools"
+	"links|Configuration links"
+	"sdks|SDKs & languages"
+	"containers|Containers"
+	"devtools|Dev tools & AI"
+	"cloud|Cloud CLIs"
+)
+
+# --- State -------------------------------------------------------------------
 # Rows: STATUS<TAB>NAME<TAB>DETAIL. scripts/lib.sh appends to the same file.
 INSTALL_REPORT="$(mktemp)"
 export INSTALL_REPORT
 SUDO_KEEPALIVE=""
+SELECTED=" "          # space-separated step ids
+WORK=0 PERSONAL=1 DRY_RUN=0
 
 if [[ -t 1 ]]; then
-	readonly GREEN=$'\033[32m' RED=$'\033[31m' DIM=$'\033[2m' BOLD=$'\033[1m' RESET=$'\033[0m'
+	readonly GREEN=$'\033[32m' RED=$'\033[31m' CYAN=$'\033[36m' DIM=$'\033[2m' BOLD=$'\033[1m' RESET=$'\033[0m'
 else
-	readonly GREEN="" RED="" DIM="" BOLD="" RESET=""
+	readonly GREEN="" RED="" CYAN="" DIM="" BOLD="" RESET=""
 fi
 
 function usage {
-	echo "Usage: ./install [work] [--public-only]"
+	echo "Usage: ./install [--all] [--dry-run] [work] [--public-only]"
 }
 
+function is_macos { [[ $(uname -s) == Darwin ]]; }
+
+# --- Catalog queries -----------------------------------------------------------
+# Does a step apply to this machine and these options?
+function applies {
+	local id="$1" os="$2"
+	case "$os" in
+		linux) is_macos && return 1 ;;
+		macos) is_macos || return 1 ;;
+	esac
+	case "$id" in
+		personal) ((PERSONAL)) || return 1 ;;
+		work) ((WORK)) || return 1 ;;
+	esac
+	return 0
+}
+
+# Prints "id|label" for each applicable step of a category (all when empty).
+function steps_in {
+	local line id os cat label cmd
+	for line in "${STEPS[@]}"; do
+		IFS='|' read -r id os cat label cmd <<< "$line"
+		[[ -z $1 || $cat == "$1" ]] || continue
+		applies "$id" "$os" && echo "$id|$label"
+	done
+}
+
+function select_step  { SELECTED="$SELECTED$1 "; }
+function is_selected  { [[ $SELECTED == *" $1 "* ]]; }
+function select_all {
+	local entry
+	for entry in $(steps_in "" | cut -d'|' -f1); do select_step "$entry"; done
+}
+
+# Labels of a category's steps, joined: with "sel", only the selected ones.
+function labels_of {
+	local cat="$1" only_selected="${2:-}" id label out=""
+	while IFS='|' read -r id label; do
+		[[ -n $id ]] || continue
+		[[ -z $only_selected ]] || is_selected "$id" || continue
+		out="${out:+$out, }$label"
+	done <<< "$(steps_in "$cat")"
+	printf '%s' "$out"
+}
+
+# --- Prompts -------------------------------------------------------------------
+# ask PROMPT DEFAULT CHOICE... — reads one letter into ANSWER (Enter = DEFAULT).
+function ask {
+	local prompt="$1" default="$2" reply
+	shift 2
+	while true; do
+		printf '%s ' "$prompt"
+		read -r reply || { echo; exit 130; }
+		reply="$(printf '%s' "${reply:-$default}" | tr '[:upper:]' '[:lower:]')"
+		reply="${reply:0:1}"
+		case " $* " in
+			*" $reply "*) ANSWER="$reply"; return 0 ;;
+		esac
+		echo "  ${DIM}Please answer one of: $*${RESET}"
+	done
+}
+
+function banner {
+	local name arch icon
+	arch="$(uname -m)"
+	if is_macos; then
+		icon="🍎" name="macOS $(sw_vers -productVersion 2>/dev/null)"
+	else
+		icon="🐧" name="$( (. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-Linux}") || echo Linux)"
+	fi
+	cat <<EOF
+
+${CYAN}${BOLD}   ╭──────────────────────────────────────────────╮
+   │                                              │
+   │      dotfiles  ·  let's set up this machine  │
+   │                                              │
+   ╰──────────────────────────────────────────────╯${RESET}
+
+   $icon  We're on ${BOLD}$name${RESET} ${DIM}($arch)${RESET}
+
+EOF
+}
+
+# Asks about one category: all of it, a pick of its steps, or nothing.
+function choose_category {
+	local cat="$1" title="$2" labels id label
+	labels="$(labels_of "$cat")"
+	[[ -n $labels ]] || return 0
+	printf '\n%s%s%s  %s%s%s\n' "$BOLD" "$title" "$RESET" "$DIM" "$labels" "$RESET"
+	ask "  Install [A]ll, [p]ick, or [s]kip?" a a p s
+	case "$ANSWER" in
+		a) while IFS='|' read -r id _; do select_step "$id"; done <<< "$(steps_in "$cat")" ;;
+		p)
+			# Prompts read the terminal, not the here-string feeding the loop.
+			while IFS='|' read -r id label <&3; do
+				ask "    $label? [Y/n]" y y n
+				[[ $ANSWER == y ]] && select_step "$id"
+			done 3<<< "$(steps_in "$cat")"
+			;;
+	esac
+	return 0
+}
+
+function print_plan {
+	local entry cat title labels
+	printf '\n%sThe plan%s\n' "$BOLD" "$RESET"
+	for entry in "${CATEGORIES[@]}"; do
+		cat="${entry%%|*}" title="${entry#*|}"
+		labels="$(labels_of "$cat" sel)"
+		[[ -n $labels ]] && printf '  %s%-20s%s %s\n' "$GREEN" "$title" "$RESET" "$labels"
+	done
+	if [[ $SELECTED == " " ]]; then
+		echo "  ${DIM}(nothing selected)${RESET}"
+	fi
+}
+
+function choose {
+	echo "Would you like to proceed with a full or a partial (interactive) installation?"
+	echo "  ${BOLD}[f]${RESET} Full         everything, no more questions"
+	echo "  ${BOLD}[i]${RESET} Interactive  choose per category: all, pick, or skip"
+	echo "  ${BOLD}[q]${RESET} Quit"
+	ask "Choice [F/i/q]:" f f i q
+	case "$ANSWER" in
+		q) echo "Bye."; exit 0 ;;
+		f) select_all ;;
+		i)
+			local entry
+			for entry in "${CATEGORIES[@]}"; do
+				choose_category "${entry%%|*}" "${entry#*|}"
+			done
+			;;
+	esac
+
+	print_plan
+	[[ $SELECTED != " " ]] || { echo "Nothing to do. Bye."; exit 0; }
+	((DRY_RUN)) && { echo; echo "Dry run: nothing installed."; exit 0; }
+	echo
+	ask "Proceed? [Y/n]" y y n
+	[[ $ANSWER == y ]] || { echo "Nothing installed. Bye."; exit 0; }
+}
+
+# --- Running -------------------------------------------------------------------
 function report {
 	printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$INSTALL_REPORT"
 }
@@ -66,7 +263,7 @@ function cleanup {
 # Clones a private submodule. They use SSH, so a new machine needs a key on
 # GitHub first; on failure, prints git's error and how to fix it.
 function get_submodule {
-	local name="$1" out
+	local name="$1" row="$2" out
 	if ! out="$(git -C "$BASEDIR" submodule update --init "$name" 2>&1)"; then
 		cat >&2 <<EOF
 
@@ -80,23 +277,23 @@ $(printf '%s\n' "$out" | tail -n 2 | sed 's/^/          /')
     ./install                     # re-run; finished steps are skipped
 
 EOF
-		report failed "layer: $name" "can't clone the submodule (no SSH key on GitHub?)"
+		report failed "$row" "can't clone the submodule (no SSH key on GitHub?)"
 		return 1
 	fi
 	if [[ ! -f "$BASEDIR/$name/install.conf.yaml" ]]; then
 		echo "[install] ERROR: $name/install.conf.yaml not found." >&2
-		report failed "layer: $name" "$name/install.conf.yaml not found"
+		report failed "$row" "$name/install.conf.yaml not found"
 		return 1
 	fi
 }
 
-function run_layer {
-	local dir="$1" name="$2" out code failed_before changes backups problems
-	echo "${BOLD}[install] layer: $name${RESET}"
+# Links a layer's configs with dotbot and reports them as one row.
+function link_layer {
+	local dir="$1" row="$2" out code failed_before changes backups problems
 	failed_before="$(count_failed)"
 
-	# 1. Links. Existing files are backed up (see `backup` in the configs),
-	#    so a leftover ~/.zshrc no longer fails the run.
+	# Existing files are backed up (see `backup` in the configs), so a
+	# leftover ~/.zshrc doesn't fail the run.
 	out="$(mktemp)"
 	"$DOTBOT" -d "$dir" -c "$dir/install.conf.yaml" --only "${LINK_DIRECTIVES[@]}" 2>&1 | tee "$out"
 	code=${PIPESTATUS[0]}
@@ -106,23 +303,55 @@ function run_layer {
 	backups="$(sed -nE 's/^Backed up file ([^ ]+) to .*/\1/p' "$out" | paste -sd ' ' -)"
 	if ((code != 0)); then
 		problems="$(grep -E 'already exists|[Ff]ailed|Nonexistent|[Ee]rror' "$out" | head -n 3 | paste -sd ';' -)"
-		report failed "links ($name)" "${problems:-dotbot exited with $code}"
+		report failed "$row" "${problems:-dotbot exited with $code}"
 	elif ((changes > 0)); then
-		report success "links ($name)" "$changes change(s)${backups:+; backed up: $backups}"
+		report success "$row" "$changes link change(s)${backups:+; backed up: $backups}"
 	else
-		report unchanged "links ($name)"
+		report unchanged "$row"
 	fi
 	rm -f "$out"
 
-	# 2. Everything else. Each script adds its own row; this only catches a
-	#    failure nothing reported (bad config, a script that can't start).
-	"$DOTBOT" -d "$dir" -c "$dir/install.conf.yaml" --except "${LINK_DIRECTIVES[@]}"
+	# Anything else the layer's config does; only catch a failure here when
+	# the links part didn't already report one.
+	"$DOTBOT" -d "$dir" -c "$dir/install.conf.yaml" --except "${LINK_DIRECTIVES[@]}" >/dev/null
 	code=$?
 	if ((code != 0)) && (($(count_failed) == failed_before)); then
-		report failed "layer: $name" "dotbot exited with $code; see the output above"
+		report failed "$row" "dotbot exited with $code; see the output above"
 	fi
 }
 
+function run_step {
+	local id="$1" label="$2" cmd="$3" dir failed_before code
+	printf '\n%s==> %s%s\n' "$BOLD" "$label" "$RESET"
+	case "$cmd" in
+		":layer ."*) link_layer "$BASEDIR" "$id" ;;
+		":layer "*)
+			dir="${cmd#:layer }"
+			get_submodule "$dir" "$id" && link_layer "$BASEDIR/$dir" "$id"
+			;;
+		*)
+			failed_before="$(count_failed)"
+			# Unquoted on purpose: "scripts/asdf.sh python" is script + argument.
+			INSTALL_STEP="$id" bash $cmd
+			code=$?
+			# The script reports itself; this catches one that couldn't start.
+			if ((code != 0)) && (($(count_failed) == failed_before)); then
+				report failed "$id" "exit code $code; see the output above"
+			fi
+			;;
+	esac
+}
+
+function run_selected {
+	local line id os cat label cmd
+	for line in "${STEPS[@]}"; do
+		IFS='|' read -r id os cat label cmd <<< "$line"
+		applies "$id" "$os" && is_selected "$id" && run_step "$id" "$label" "$cmd"
+	done
+	return 0
+}
+
+# --- Summary -------------------------------------------------------------------
 # Prints the rows of one status: one per line for success/failed (they carry
 # details), a single wrapped list for unchanged (there are many, no details).
 function print_group {
@@ -143,10 +372,15 @@ function print_group {
 }
 
 function print_summary {
+	local skipped="" id
 	printf '\n%s======================== Summary ========================%s\n' "$BOLD" "$RESET"
 	print_group success   success   "$GREEN"
 	print_group unchanged unchanged ""
 	print_group failed    failed    "$RED"
+	for id in $(steps_in "" | cut -d'|' -f1); do
+		is_selected "$id" || skipped="${skipped:+$skipped, }$id"
+	done
+	[[ -z $skipped ]] || printf '\n%snot selected: %s%s\n' "$DIM" "$skipped" "$RESET" | fold -s -w 78
 	if (($(count_failed) > 0)); then
 		printf '\n%sFix the failures above and re-run ./install (finished steps skip).%s\n' "$RED" "$RESET"
 	else
@@ -154,36 +388,47 @@ function print_summary {
 	fi
 }
 
+# --- Main ----------------------------------------------------------------------
 function main {
-	local work=0 personal=1 arg
+	local all=0 arg out
 	for arg in "$@"; do
 		case "$arg" in
-			work) work=1 ;;
-			--public-only) personal=0 ;;
+			--all|-y|--yes) all=1 ;;
+			--dry-run) DRY_RUN=1 ;;
+			work) WORK=1 ;;
+			--public-only) PERSONAL=0 ;;
 			-h|--help) usage; exit 0 ;;
 			*) usage >&2; exit 2 ;;
 		esac
 	done
-	if ((work && !personal)); then
+	if ((WORK && !PERSONAL)); then
 		echo "[install] 'work' and '--public-only' can't be combined." >&2
 		exit 2
 	fi
 
 	cd "$BASEDIR" || exit 1
 	trap cleanup EXIT
-	git submodule update --init --recursive dotbot || { echo "[install] can't fetch dotbot." >&2; exit 1; }
-	cache_sudo
+	banner
 
-	# Public first: even without access to the private layers, the machine
-	# gets its shell and tools.
-	run_layer "$BASEDIR" public
-
-	if ((personal)); then
-		get_submodule personal && run_layer "$BASEDIR/personal" personal
-		if ((work)); then
-			get_submodule picpay && run_layer "$BASEDIR/picpay" work
-		fi
+	if ((all)); then
+		select_all
+	elif [[ ! -t 0 ]]; then
+		echo "Not running in a terminal, so no questions: installing everything."
+		select_all
+	else
+		choose
 	fi
+	select_step base
+	if ((DRY_RUN)); then
+		print_plan
+		echo; echo "Dry run: nothing installed."
+		exit 0
+	fi
+
+	out="$(git submodule update --init --recursive dotbot 2>&1)" \
+		|| { printf '%s\n' "$out" >&2; echo "[install] can't fetch dotbot." >&2; exit 1; }
+	cache_sudo
+	run_selected
 
 	print_summary
 	(($(count_failed) == 0))

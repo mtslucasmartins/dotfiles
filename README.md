@@ -1,51 +1,61 @@
 # Dotfiles
 
-Clone and run one command; [Dotbot](https://github.com/anishathalye/dotbot) links
-the configs and installs the tools.
+Clone and run one command. It tells you which OS it found, then asks for a
+**full** install or an **interactive** one where you go category by category
+(terminal, common tools, config links, SDKs, containers, dev tools, cloud CLIs)
+and choose all, pick, or skip. You see the plan before anything installs.
 
 ```sh
 git clone https://github.com/mtslucasmartins/dotfiles.git ~/dotfiles
 cd ~/dotfiles
-./install                # public + personal layers
-./install work           # also the PicPay work layer
-./install --public-only  # skip the private layers
+make install             # or ./install: interactive
+make install-all         # or ./install --all: everything, no questions
+./install work           # also offer the PicPay work layer
+./install --public-only  # leave out the private layers
+./install --dry-run      # answer the questions, see the plan, install nothing
 ```
 
+Not run from a terminal (CI, a pipe), it installs everything without asking.
 Needs only `git` and `python3`, which a fresh Ubuntu already has (on macOS, the
-Xcode Command Line Tools provide both). Re-running is safe: every step skips what's
-already done.
+Xcode Command Line Tools provide both). Re-running is safe: every step skips
+what's already done.
 
-## Layers
-
-| Layer | Config | Runs |
-|---|---|---|
-| Public | `install.conf.yaml` | always |
-| Personal | `personal/install.conf.yaml` (private submodule) | always, unless `--public-only` |
-| Work | `picpay/install.conf.yaml` (private submodule) | with `./install work` |
-
-A failed step doesn't stop the run. Every step is tried, and at the end a
-summary lists what changed (**success**), what was already there
+A failed step doesn't stop the run. Every selected step is tried, and at the
+end a summary lists what changed (**success**), what was already there
 (**unchanged**) and what **failed**, with the reason. Fix it and re-run;
 finished steps skip. An existing real file where a link goes (say a default
 `~/.zshrc`) is moved to `~/.zshrc.dotbot-backup.<time>` instead of failing.
 
-Later layers win where paths overlap. The private submodules use SSH. On a new
-machine without a key on GitHub, the public layer still installs, then
-`./install` stops with an error that shows how to add a key. Re-run it afterwards.
+## Config layers
+
+The "Configuration links" category links each layer's configs with Dotbot:
+
+| Step | Config | Offered |
+|---|---|---|
+| dotfiles | `install.conf.yaml` | always |
+| personal | `personal/install.conf.yaml` (private submodule) | unless `--public-only` |
+| work | `picpay/install.conf.yaml` (private submodule) | with `./install work` |
+
+Later layers win where paths overlap. The private submodules use SSH: on a new
+machine without a key on GitHub that step fails with instructions to add one,
+the rest still installs, and you re-run afterwards.
 
 ## What gets installed
 
-One script per tool in `scripts/`, run in order by `install.conf.yaml`:
+One script per tool in `scripts/`. The catalog at the top of `./install` lists
+every step with its category and the order they run in:
 
 | Script | Installs |
 |---|---|
-| `packages.sh` | zsh, git, curl, vim, tmux, tree, jq, unzip, fontconfig, Python build deps (apt / Homebrew) |
+| `base.sh` | Always runs: Homebrew on macOS; curl, git, unzip and CA certificates on Linux |
+| `common.sh` | vim, tmux, tree, jq (apt / Homebrew), one step each |
+| `zsh.sh` | zsh (macOS already has it) |
 | `oh-my-zsh.sh` | Oh My Zsh (keeps our `~/.zshrc`) |
 | `starship.sh` | Starship → `~/.local/bin` |
 | `fonts.sh` | Nerd Fonts (CodeNewRoman, Ubuntu), pinned by `NERD_FONTS_VERSION` |
 | `herdr.sh` | herdr → `~/.local/bin` (upgrade with `herdr update`) |
 | `golang.sh` | Go → `/usr/local/go`, pinned by `GO_VERSION` |
-| `asdf.sh` | asdf, its plugins, and every version in `asdf/.tool-versions` (java, maven, nodejs, python, rust/cargo, uv) |
+| `asdf.sh` | asdf plus the languages it's given, at the versions in `asdf/.tool-versions` (java, maven, nodejs, python, rust/cargo, uv: one step each). Python's build dependencies come with the python step |
 | `dotnet.sh` | .NET SDK → `~/.dotnet` from Microsoft's `dotnet-install.sh`, pinned by `DOTNET_CHANNEL` (10.0 LTS); ICU via apt on Linux. Projects pick an SDK with `global.json` |
 | `gh.sh`, `gcloud.sh`, `heroku.sh` | GitHub, Google Cloud and Heroku CLIs from their official apt repos (Homebrew on macOS) |
 | `awscli.sh` | AWS CLI v2 from AWS's official installer (Homebrew on macOS) |
@@ -56,7 +66,7 @@ One script per tool in `scripts/`, run in order by `install.conf.yaml`:
 | `default-shell.sh` | Sets zsh as the login shell |
 
 To add a tool: write `scripts/<tool>.sh` (start with `source .../lib.sh` and
-`skip_if_installed <tool>`), then add a line to the `shell:` list. In it, use
+`skip_if_installed <tool>`), then add a line to the `STEPS` catalog in `./install`. In it, use
 `unchanged "msg"` when there's nothing to do, `fail "msg"` to stop with a
 reason, and `brew_install` on macOS. Don't set an EXIT trap: `lib.sh` uses it
 to report the outcome.

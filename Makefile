@@ -1,4 +1,4 @@
-.PHONY: help install install-work test
+.PHONY: help install install-all install-work test
 
 # Optional, forwarded to tests/run_tests.sh:
 #   TARGET=ubuntu:24,ubuntu:26   targets to test (default: all)
@@ -11,8 +11,9 @@ TEST_ARGS = $(if $(TARGET),--target=$(TARGET)) \
             $(if $(DEBUG),--shell)
 
 help:
-	@echo 'make install        public + personal layers'
-	@echo 'make install-work   also the PicPay work layer'
+	@echo 'make install        interactive: everything, or choose per category'
+	@echo 'make install-all    everything, no questions'
+	@echo 'make install-work   interactive, also offering the PicPay work layer'
 	@echo 'make test [TARGET=ubuntu:24,ubuntu:26] [WORKTREE=1] [ENTRY="cmd"] [DEBUG=1]'
 
 test:
@@ -20,6 +21,9 @@ test:
 
 install:
 	@./install
+
+install-all:
+	@./install --all
 
 install-work:
 	@./install work
